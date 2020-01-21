@@ -2,7 +2,7 @@
 
 Name:           clevis
 Version:        11
-Release:        2%{?dist}
+Release:        7%{?dist}
 Summary:        Automated decryption framework
 
 License:        GPLv3+
@@ -13,6 +13,12 @@ Patch0: Delete-remaining-references-to-the-removed-http-pin.patch
 Patch1: Install-cryptsetup-and-tpm2_pcrlist-in-the-initramfs.patch
 Patch2: Add-device-TCTI-library-to-the-initramfs.patch
 Patch3: Check-key-derivation-key-is-available.patch
+Patch4: Adjust-pin-tang-test-to-account-for-newer-tang-witho.patch
+Patch5: Add-clevis-luks-report-regen.patch
+Patch6: Improve-error-message-when-bind-is-given-an-invalid-.patch
+Patch7: Add-support-for-listing-existing-PBD-policies-in-pla.patch
+Patch8: Add-the-option-to-extract-luks-passphrase-used-for-b.patch
+Patch9: Add-rd.neednet-1-to-cmdline-only-if-there-are-device.patch
 
 BuildRequires:  gcc
 BuildRequires:  meson
@@ -33,6 +39,9 @@ BuildRequires:  systemd
 BuildRequires:  dracut
 BuildRequires:  tang >= 6
 BuildRequires:  curl
+BuildRequires:  luksmeta
+BuildRequires:  cracklib-dicts
+Buildrequires:  jq
 
 Requires:       tpm2-tools >= 3.0.0
 Requires:       coreutils
@@ -143,9 +152,22 @@ exit 0
 %{_mandir}/man1/%{name}-luks-unlock.1*
 %{_mandir}/man1/%{name}-luks-unbind.1*
 %{_mandir}/man1/%{name}-luks-bind.1*
+%{_mandir}/man1/%{name}-luks-regen.1*
+%{_mandir}/man1/%{name}-luks-report.1*
+%{_mandir}/man1/%{name}-luks-list.1*
+%{_mandir}/man1/%{name}-luks-pass.1.*
 %{_bindir}/%{name}-luks-unlock
 %{_bindir}/%{name}-luks-unbind
 %{_bindir}/%{name}-luks-bind
+%{_bindir}/%{name}-luks-common-functions
+%{_bindir}/%{name}-luks-regen
+%{_bindir}/%{name}-luks-report
+%{_bindir}/%{name}-luks-report-compare
+%{_bindir}/%{name}-luks-report-decode
+%{_bindir}/%{name}-luks-report-sss
+%{_bindir}/%{name}-luks-report-tang
+%{_bindir}/%{name}-luks-list
+%{_bindir}/%{name}-luks-pass
 
 %files systemd
 %{_libexecdir}/%{name}-luks-askpass
@@ -160,6 +182,27 @@ exit 0
 %attr(4755, root, root) %{_libexecdir}/%{name}-luks-udisks2
 
 %changelog
+* Sat Nov 30 2019 Sergio Correia <scorreia@redhat.com> - 11-7
+- Add rd.neednet=1 to cmdline only if there are devices bound to tang
+  Resolves: rhbz#1762028
+
+* Sat Nov 30 2019 Sergio Correia <scorreia@redhat.com> - 11-6
+- Add option to extract luks passphrase used for binding
+  Resolves: rhbz#1436780
+
+* Thu Nov 28 2019 Sergio Correia <scorreia@redhat.com> - 11-5
+- Add support for listing existing PBD policies in place
+  Resolves: rhbz#1766526
+
+* Fri Oct 18 2019 Sergio Correia <scorreia@redhat.com> - 11-4
+- Improve error message when bind is given an invalid PIN
+  Resolves: rhbz#1543380
+
+* Wed Oct 16 2019 Sergio Correia <scorreia@redhat.com> - 11-3
+- Add clevis luks report and regen
+  Resolves: rhbz#1564566
+  Resolves: rhbz#1564559
+
 * Fri Jan 04 2019 Daniel Kopecek <dkopecek@redhat.com> - 11-2
 - Check that key derivation key is available
 - Delete remaining references to the removed http pin
