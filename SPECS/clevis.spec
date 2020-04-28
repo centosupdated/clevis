@@ -2,17 +2,26 @@
 
 Name:           clevis
 Version:        11
-Release:        2%{?dist}
+Release:        9%{?dist}
 Summary:        Automated decryption framework
 
 License:        GPLv3+
 URL:            https://github.com/latchset/%{name}
 Source0:        https://github.com/latchset/%{name}/releases/download/v%{version}/%{name}-%{version}.tar.xz
 
-Patch0: Delete-remaining-references-to-the-removed-http-pin.patch
-Patch1: Install-cryptsetup-and-tpm2_pcrlist-in-the-initramfs.patch
-Patch2: Add-device-TCTI-library-to-the-initramfs.patch
-Patch3: Check-key-derivation-key-is-available.patch
+Patch01: Delete-remaining-references-to-the-removed-http-pin.patch
+Patch02: Install-cryptsetup-and-tpm2_pcrlist-in-the-initramfs.patch
+Patch03: Add-device-TCTI-library-to-the-initramfs.patch
+Patch04: Check-key-derivation-key-is-available.patch
+Patch05: Adjust-pin-tang-test-to-account-for-newer-tang-witho.patch
+Patch06: Add-clevis-luks-report-regen.patch
+Patch07: Improve-error-message-when-bind-is-given-an-invalid-.patch
+Patch08: Add-support-for-listing-existing-PBD-policies-in-pla.patch
+Patch09: Add-the-option-to-extract-luks-passphrase-used-for-b.patch
+Patch10: Add-rd.neednet-1-to-cmdline-only-if-there-are-device.patch
+Patch11: Improve-tests-speed.patch
+Patch12: Use-one-clevis-luks-askpass-per-device.patch
+Patch13: Improve-clevis-luks-regen-no-unbind-in-every-case.patch
 
 BuildRequires:  gcc
 BuildRequires:  meson
@@ -33,6 +42,11 @@ BuildRequires:  systemd
 BuildRequires:  dracut
 BuildRequires:  tang >= 6
 BuildRequires:  curl
+BuildRequires:  luksmeta
+BuildRequires:  cracklib-dicts
+Buildrequires:  jq
+BuildRequires:  diffutils
+BuildRequires:  expect
 
 Requires:       tpm2-tools >= 3.0.0
 Requires:       coreutils
@@ -121,6 +135,15 @@ getent passwd %{name} >/dev/null || \
     -c "Clevis Decryption Framework unprivileged user" %{name}
 exit 0
 
+%pre systemd
+if [ $1 -ge 0 ]; then
+    # clevis-systemd < 11-8 shipped with clevis-luks-askpass.path unit.
+    # Make sure it's gone.
+    [ -e /usr/lib/systemd/system/clevis-luks-askpass.path ] && \
+        systemctl disable clevis-luks-askpass.path
+fi
+exit 0
+
 %files
 %license COPYING
 %{_datadir}/bash-completion/
@@ -143,14 +166,27 @@ exit 0
 %{_mandir}/man1/%{name}-luks-unlock.1*
 %{_mandir}/man1/%{name}-luks-unbind.1*
 %{_mandir}/man1/%{name}-luks-bind.1*
+%{_mandir}/man1/%{name}-luks-regen.1*
+%{_mandir}/man1/%{name}-luks-report.1*
+%{_mandir}/man1/%{name}-luks-list.1*
+%{_mandir}/man1/%{name}-luks-pass.1.*
 %{_bindir}/%{name}-luks-unlock
 %{_bindir}/%{name}-luks-unbind
 %{_bindir}/%{name}-luks-bind
+%{_bindir}/%{name}-luks-common-functions
+%{_bindir}/%{name}-luks-regen
+%{_bindir}/%{name}-luks-report
+%{_bindir}/%{name}-luks-report-compare
+%{_bindir}/%{name}-luks-report-decode
+%{_bindir}/%{name}-luks-report-sss
+%{_bindir}/%{name}-luks-report-tang
+%{_bindir}/%{name}-luks-list
+%{_bindir}/%{name}-luks-pass
 
 %files systemd
 %{_libexecdir}/%{name}-luks-askpass
-%{_unitdir}/%{name}-luks-askpass.path
-%{_unitdir}/%{name}-luks-askpass.service
+%{_unitdir}/%{name}-luks-askpass@.path
+%{_unitdir}/%{name}-luks-askpass@.service
 
 %files dracut
 %{_prefix}/lib/dracut/modules.d/60%{name}
@@ -160,6 +196,35 @@ exit 0
 %attr(4755, root, root) %{_libexecdir}/%{name}-luks-udisks2
 
 %changelog
+* Wed Feb 02 2020 Sergio Correia <scorreia@redhat.com> - 11-9
+- Improve clevis luks regen not to unbind+bind in every case
+  Resolves: rhbz#1795675
+
+* Mon Jan 13 2020 Sergio Correia <scorreia@redhat.com> - 11-8
+- Use one clevis-luks-askpass per device
+  Resolves: rhbz#1784524
+
+* Sat Nov 30 2019 Sergio Correia <scorreia@redhat.com> - 11-7
+- Add rd.neednet=1 to cmdline only if there are devices bound to tang
+  Resolves: rhbz#1762028
+
+* Sat Nov 30 2019 Sergio Correia <scorreia@redhat.com> - 11-6
+- Add option to extract luks passphrase used for binding
+  Resolves: rhbz#1436780
+
+* Thu Nov 28 2019 Sergio Correia <scorreia@redhat.com> - 11-5
+- Add support for listing existing PBD policies in place
+  Resolves: rhbz#1766526
+
+* Fri Oct 18 2019 Sergio Correia <scorreia@redhat.com> - 11-4
+- Improve error message when bind is given an invalid PIN
+  Resolves: rhbz#1543380
+
+* Wed Oct 16 2019 Sergio Correia <scorreia@redhat.com> - 11-3
+- Add clevis luks report and regen
+  Resolves: rhbz#1564566
+  Resolves: rhbz#1564559
+
 * Fri Jan 04 2019 Daniel Kopecek <dkopecek@redhat.com> - 11-2
 - Check that key derivation key is available
 - Delete remaining references to the removed http pin
