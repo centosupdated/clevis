@@ -1,27 +1,24 @@
 %global _hardened_build 1
 
 Name:           clevis
-Version:        11
-Release:        9%{?dist}
+Version:        13
+Release:        3%{?dist}
 Summary:        Automated decryption framework
 
 License:        GPLv3+
 URL:            https://github.com/latchset/%{name}
 Source0:        https://github.com/latchset/%{name}/releases/download/v%{version}/%{name}-%{version}.tar.xz
 
-Patch01: Delete-remaining-references-to-the-removed-http-pin.patch
-Patch02: Install-cryptsetup-and-tpm2_pcrlist-in-the-initramfs.patch
-Patch03: Add-device-TCTI-library-to-the-initramfs.patch
-Patch04: Check-key-derivation-key-is-available.patch
-Patch05: Adjust-pin-tang-test-to-account-for-newer-tang-witho.patch
-Patch06: Add-clevis-luks-report-regen.patch
-Patch07: Improve-error-message-when-bind-is-given-an-invalid-.patch
-Patch08: Add-support-for-listing-existing-PBD-policies-in-pla.patch
-Patch09: Add-the-option-to-extract-luks-passphrase-used-for-b.patch
-Patch10: Add-rd.neednet-1-to-cmdline-only-if-there-are-device.patch
-Patch11: Improve-tests-speed.patch
-Patch12: Use-one-clevis-luks-askpass-per-device.patch
-Patch13: Improve-clevis-luks-regen-no-unbind-in-every-case.patch
+Patch0001: 0001-Adjust-pin-tang-test-to-account-for-newer-tang-witho.patch
+Patch0002: 0002-Fix-clevis-luks-unlock-and-add-related-tests.patch
+Patch0003: 0003-Improve-error-message-when-bind-is-given-an-invalid-.patch
+Patch0004: 0004-Add-rd.neednet-1-to-cmdline-only-if-there-are-device.patch
+Patch0005: 0005-Add-the-option-to-extract-luks-passphrase-used-for-b.patch
+Patch0006: 0006-Add-clevis-luks-regen-command.patch
+Patch0007: 0007-Add-clevis-luks-report.patch
+Patch0008: 0008-Use-one-clevis-luks-askpass-per-device.patch
+Patch0009: 0009-Introduce-y-assume-yes-argument-to-clevis-luks-bind.patch
+Patch0010: 0010-Add-clevis-luks-edit-command.patch
 
 BuildRequires:  gcc
 BuildRequires:  meson
@@ -47,11 +44,14 @@ BuildRequires:  cracklib-dicts
 Buildrequires:  jq
 BuildRequires:  diffutils
 BuildRequires:  expect
+BuildRequires:  openssl
 
+Requires:       cracklib-dicts
 Requires:       tpm2-tools >= 3.0.0
 Requires:       coreutils
 Requires:       jose >= 8
 Requires:       curl
+Requires:       jq
 Requires(pre):  shadow-utils
 
 %description
@@ -62,17 +62,17 @@ occur automatically.
 The clevis package provides basic encryption/decryption policy support.
 Users can use this directly; but most commonly, it will be used as a
 building block for other packages. For example, see the clevis-luks
-and clevis-dracut packages for automatic root volume unlocking of LUKSv1
+and clevis-dracut packages for automatic root volume unlocking of LUKS
 volumes during early boot.
 
 %package luks
-Summary:        LUKSv1 integration for clevis
+Summary:        LUKS integration for clevis
 Requires:       %{name}%{?_isa} = %{version}-%{release}
 Requires:       cryptsetup
 Requires:       luksmeta >= 8
 
 %description luks
-LUKSv1 integration for clevis. This package allows you to bind a LUKSv1
+LUKS integration for clevis. This package allows you to bind a LUKS
 volume to a clevis unlocking policy. For automated unlocking, an unlocker
 will also be required. See, for example, clevis-dracut and clevis-udisks2.
 
@@ -95,7 +95,7 @@ Requires:       systemd%{?_isa} >= 236
 Requires:       nc
 
 %description systemd
-Automatically unlocks LUKSv1 _netdev block devices from /etc/crypttab.
+Automatically unlocks clevis-bound LUKS block devices during boot.
 
 %package dracut
 Summary:        Dracut integration for clevis
@@ -103,18 +103,18 @@ Requires:       %{name}-systemd%{?_isa} = %{version}-%{release}
 Requires:       dracut-network
 
 %description dracut
-Automatically unlocks LUKSv1 block devices in early boot.
+Automatically unlocks LUKS block devices in early boot.
 
 %package udisks2
 Summary:        UDisks2/Storaged integration for clevis
 Requires:       %{name}-luks%{?_isa} = %{version}-%{release}
 
 %description udisks2
-Automatically unlocks LUKSv1 block devices in desktop environments that
+Automatically unlocks LUKS block devices in desktop environments that
 use UDisks2 or storaged (like GNOME).
 
 %prep
-%autosetup -p1
+%autosetup -S git
 
 %build
 %meson -Duser=clevis -Dgroup=clevis
@@ -166,22 +166,24 @@ exit 0
 %{_mandir}/man1/%{name}-luks-unlock.1*
 %{_mandir}/man1/%{name}-luks-unbind.1*
 %{_mandir}/man1/%{name}-luks-bind.1*
+%{_mandir}/man1/%{name}-luks-list.1*
+%{_mandir}/man1/%{name}-luks-pass.1*
 %{_mandir}/man1/%{name}-luks-regen.1*
 %{_mandir}/man1/%{name}-luks-report.1*
-%{_mandir}/man1/%{name}-luks-list.1*
-%{_mandir}/man1/%{name}-luks-pass.1.*
+%{_mandir}/man1/%{name}-luks-edit.1*
 %{_bindir}/%{name}-luks-unlock
 %{_bindir}/%{name}-luks-unbind
 %{_bindir}/%{name}-luks-bind
 %{_bindir}/%{name}-luks-common-functions
+%{_bindir}/%{name}-luks-list
+%{_bindir}/%{name}-luks-pass
 %{_bindir}/%{name}-luks-regen
 %{_bindir}/%{name}-luks-report
 %{_bindir}/%{name}-luks-report-compare
 %{_bindir}/%{name}-luks-report-decode
 %{_bindir}/%{name}-luks-report-sss
 %{_bindir}/%{name}-luks-report-tang
-%{_bindir}/%{name}-luks-list
-%{_bindir}/%{name}-luks-pass
+%{_bindir}/%{name}-luks-edit
 
 %files systemd
 %{_libexecdir}/%{name}-luks-askpass
@@ -190,13 +192,33 @@ exit 0
 
 %files dracut
 %{_prefix}/lib/dracut/modules.d/60%{name}
+%{_prefix}/lib/dracut/modules.d/60%{name}-pin-sss
+%{_prefix}/lib/dracut/modules.d/60%{name}-pin-tang
+%{_prefix}/lib/dracut/modules.d/60%{name}-pin-tpm2
 
 %files udisks2
 %{_sysconfdir}/xdg/autostart/%{name}-luks-udisks2.desktop
 %attr(4755, root, root) %{_libexecdir}/%{name}-luks-udisks2
 
 %changelog
-* Wed Feb 02 2020 Sergio Correia <scorreia@redhat.com> - 11-9
+* Wed May 20 2020 Sergio Correia <scorreia@redhat.com> - 13-3
+- Add clevis luks edit command
+  Resolves: rhbz#1436735
+
+* Mon May 18 2020 Sergio Correia <scorreia@redhat.com> - 13-2
+- Introduce -y (assume yes) argument to clevis luks bind
+  Resolves: rhbz#1819767
+
+* Sun May 10 2020 Sergio Correia <scorreia@redhat.com> - 13-1
+- Update to new upstream release, v13
+  Resolves: rhbz#1827225
+  Resolves: rhbz#1827665
+  Resolves: rhbz#1801556
+  Resolves: rhbz#1784448
+  Resolves: rhbz#1826917
+  Resolves: rhbz#1812014
+
+* Sun Feb 02 2020 Sergio Correia <scorreia@redhat.com> - 11-9
 - Improve clevis luks regen not to unbind+bind in every case
   Resolves: rhbz#1795675
 

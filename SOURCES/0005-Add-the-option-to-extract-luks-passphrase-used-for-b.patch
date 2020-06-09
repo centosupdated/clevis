@@ -1,7 +1,8 @@
-From 69556d143544a72f84e9daf25924e3ae5132ce1a Mon Sep 17 00:00:00 2001
+From e3641a7193adac1cea525c093f39679c2cfa22c9 Mon Sep 17 00:00:00 2001
 From: Sergio Correia <scorreia@redhat.com>
-Date: Sat, 30 Nov 2019 14:58:43 -0500
-Subject: [PATCH] Add the option to extract luks passphrase used for binding
+Date: Wed, 13 May 2020 23:53:38 -0300
+Subject: [PATCH 5/8] Add the option to extract luks passphrase used for
+ binding
 
 Usage:
 
@@ -145,21 +146,21 @@ index 0000000..fa9526a
 +
 +link:clevis-luks-unlock.1.adoc[*clevis-luks-unlock*(1)],
 diff --git a/src/luks/meson.build b/src/luks/meson.build
-index 51d82fb..b2dd724 100644
+index 0d24f8d..fda2ca8 100644
 --- a/src/luks/meson.build
 +++ b/src/luks/meson.build
-@@ -23,6 +23,9 @@ if libcryptsetup.found() and luksmeta.found() and pwmake.found()
-   bins += join_paths(meson.current_source_dir(), 'clevis-luks-list')
-   mans += join_paths(meson.current_source_dir(), 'clevis-luks-list.1')
+@@ -41,6 +41,9 @@ if libcryptsetup.found() and luksmeta.found() and pwmake.found()
  
+   bins += join_paths(meson.current_source_dir(), 'clevis-luks-unlock')
+   mans += join_paths(meson.current_source_dir(), 'clevis-luks-unlock.1')
++
 +  bins += join_paths(meson.current_source_dir(), 'clevis-luks-pass')
 +  mans += join_paths(meson.current_source_dir(), 'clevis-luks-pass.1')
-+
-   bins += join_paths(meson.current_source_dir(), 'clevis-luks-report')
-   bins += join_paths(meson.current_source_dir(), 'clevis-luks-report-compare')
-   bins += join_paths(meson.current_source_dir(), 'clevis-luks-report-decode')
+ else
+   warning('Will not install LUKS support due to missing dependencies!')
+ endif
 diff --git a/src/luks/tests/meson.build b/src/luks/tests/meson.build
-index 6513eaa..248d2ea 100644
+index 9a16b42..4757c4b 100644
 --- a/src/luks/tests/meson.build
 +++ b/src/luks/tests/meson.build
 @@ -1,3 +1,9 @@
@@ -172,7 +173,7 @@ index 6513eaa..248d2ea 100644
  # We use jq for comparing the pin config in the clevis luks list tests.
  jq = find_program('jq', required: false)
  
-@@ -15,8 +21,11 @@ env.prepend('PATH',
+@@ -45,8 +51,11 @@ env.prepend('PATH',
    join_paths(meson.build_root(), 'src', 'pins', 'sss'),
    join_paths(meson.build_root(), 'src', 'pins', 'tang'),
    join_paths(meson.build_root(), 'src', 'pins', 'tpm2'),
@@ -182,21 +183,22 @@ index 6513eaa..248d2ea 100644
  )
 +env.set('SD_ACTIVATE', actv.path())
  
- if jq.found()
-   test('list-recursive-luks1', find_program('list-recursive-luks1'), env: env)
-@@ -25,6 +34,7 @@ if jq.found()
- else
-   warning('Will not run "clevis luks list" tests due to missing jq dependency')
+ has_tang = false
+ if actv.found() and kgen.found() and tang.found()
+@@ -77,6 +86,7 @@ endif
+ if has_tang
+   test('unlock-tang-luks1', find_program('unlock-tang-luks1'), env: env, timeout: 90)
  endif
 +test('pass-tang-luks1', find_program('pass-tang-luks1'), env: env)
  
  # LUKS2 tests go here, and they get included if we get support for it, based
  # on the cryptsetup version.
-@@ -34,3 +44,4 @@ if jq.found()
-   test('list-tang-luks2', find_program('list-tang-luks2'), env: env, timeout: 60)
-   test('list-sss-tang-luks2', find_program('list-sss-tang-luks2'), env: env, timeout: 60)
+@@ -96,4 +106,5 @@ if luksmeta_data.get('OLD_CRYPTSETUP') == '0'
+   if has_tang
+     test('unlock-tang-luks2', find_program('unlock-tang-luks2'), env: env, timeout: 120)
+   endif
++  test('pass-tang-luks2', find_program('pass-tang-luks2'), env: env, timeout: 60)
  endif
-+test('pass-tang-luks2', find_program('pass-tang-luks2'), env: env, timeout: 60)
 diff --git a/src/luks/tests/pass-tang-luks1 b/src/luks/tests/pass-tang-luks1
 new file mode 100755
 index 0000000..05cdb3e
@@ -360,5 +362,5 @@ index 0000000..9123aa0
 +! wait "${PID}"
 +unset PID
 -- 
-2.18.1
+2.18.4
 
