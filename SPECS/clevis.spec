@@ -21,6 +21,7 @@ Patch0009: 0009-Introduce-y-assume-yes-argument-to-clevis-luks-bind.patch
 Patch0010: 0010-Add-clevis-luks-edit-command.patch
 
 BuildRequires:  gcc
+BuildRequires:  git-core
 BuildRequires:  meson
 BuildRequires:  asciidoc
 BuildRequires:  ninja-build
