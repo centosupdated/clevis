@@ -1,23 +1,17 @@
-From 70d3da5ce8d68e8ff258122592670eb70da0c839 Mon Sep 17 00:00:00 2001
+From a85f50f789d69d9ca0a4096a64ac912f5967f97f Mon Sep 17 00:00:00 2001
 From: Sergio Correia <scorreia@redhat.com>
-Date: Wed, 16 Oct 2019 09:14:58 -0300
-Subject: [PATCH 2/2] Add clevis luks report/regen
+Date: Sun, 10 May 2020 15:32:50 -0300
+Subject: [PATCH 7/8] Add clevis luks report
 
 ---
- src/luks/clevis-luks-common-functions | 143 ++++++++++++++++++++
- src/luks/clevis-luks-regen            | 186 ++++++++++++++++++++++++++
- src/luks/clevis-luks-regen.1.adoc     |  36 +++++
- src/luks/clevis-luks-report           |  95 +++++++++++++
- src/luks/clevis-luks-report-compare   |  71 ++++++++++
- src/luks/clevis-luks-report-decode    |  59 ++++++++
- src/luks/clevis-luks-report-sss       |  53 ++++++++
- src/luks/clevis-luks-report-tang      |  67 ++++++++++
- src/luks/clevis-luks-report.1.adoc    |  41 ++++++
- src/luks/meson.build                  |  12 ++
- 10 files changed, 763 insertions(+)
- create mode 100644 src/luks/clevis-luks-common-functions
- create mode 100755 src/luks/clevis-luks-regen
- create mode 100644 src/luks/clevis-luks-regen.1.adoc
+ src/luks/clevis-luks-report         | 95 +++++++++++++++++++++++++++++
+ src/luks/clevis-luks-report-compare | 71 +++++++++++++++++++++
+ src/luks/clevis-luks-report-decode  | 59 ++++++++++++++++++
+ src/luks/clevis-luks-report-sss     | 53 ++++++++++++++++
+ src/luks/clevis-luks-report-tang    | 67 ++++++++++++++++++++
+ src/luks/clevis-luks-report.1.adoc  | 41 +++++++++++++
+ src/luks/meson.build                |  7 +++
+ 7 files changed, 393 insertions(+)
  create mode 100755 src/luks/clevis-luks-report
  create mode 100755 src/luks/clevis-luks-report-compare
  create mode 100755 src/luks/clevis-luks-report-decode
@@ -25,389 +19,6 @@ Subject: [PATCH 2/2] Add clevis luks report/regen
  create mode 100755 src/luks/clevis-luks-report-tang
  create mode 100644 src/luks/clevis-luks-report.1.adoc
 
-diff --git a/src/luks/clevis-luks-common-functions b/src/luks/clevis-luks-common-functions
-new file mode 100644
-index 0000000..d676253
---- /dev/null
-+++ b/src/luks/clevis-luks-common-functions
-@@ -0,0 +1,143 @@
-+#!/bin/bash -e
-+# vim: set tabstop=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
-+#
-+# Copyright (c) 2019 Red Hat, Inc.
-+# Author: Sergio Correia <scorreia@redhat.com>
-+#
-+# This program is free software: you can redistribute it and/or modify
-+# it under the terms of the GNU General Public License as published by
-+# the Free Software Foundation, either version 3 of the License, or
-+# (at your option) any later version.
-+#
-+# This program is distributed in the hope that it will be useful,
-+# but WITHOUT ANY WARRANTY; without even the implied warranty of
-+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+# GNU General Public License for more details.
-+#
-+# You should have received a copy of the GNU General Public License
-+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
-+#
-+
-+# valid_slot() will check whether a given slot is possibly valid, i.e., if it
-+# is a numeric value within the specified range.
-+valid_slot() {
-+    local SLT="${1}"
-+    local MAX_SLOTS="${2}"
-+    case "${SLT}" in
-+        ''|*[!0-9]*)
-+            return 1
-+            ;;
-+        *)
-+            # We got an integer, now let's make sure it is within the
-+            # supported range.
-+            if [ "${SLT}" -ge "${MAX_SLOTS}" ]; then
-+                return 1
-+            fi
-+            ;;
-+    esac
-+}
-+
-+# clevis_luks_read_slot() will read a particular slot of a given device, which
-+# should be either LUKS1 or LUKS2. Returns 1 in case of failure; 0 in case of
-+# success.
-+clevis_luks_read_slot() {
-+    local DEV="${1}"
-+    local SLT="${2}"
-+
-+    if [ -z "${DEV}" ] || [ -z "${SLT}" ]; then
-+        echo "Need both a device and a slot as arguments." >&2
-+        return 1
-+    fi
-+
-+    local DATA_CODED=''
-+    local MAX_LUKS1_SLOTS=8
-+    local MAX_LUKS2_SLOTS=32
-+    if cryptsetup isLuks --type luks1 "${DEV}"; then
-+        if ! valid_slot "${SLT}" "${MAX_LUKS1_SLOTS}"; then
-+            echo "Please, provide a valid key slot number; 0-7 for LUKS1" >&2
-+            return 1
-+        fi
-+
-+        if ! luksmeta test -d "${DEV}"; then
-+            echo "The ${DEV} device is not valid!" >&2
-+            return 1
-+        fi
-+
-+        local uuid
-+        # Pattern from luksmeta: active slot uuid.
-+        read -r _ _ uuid <<< "$(luksmeta show -d "${DEV}" | grep "^${SLT} *")"
-+
-+        if [ "${uuid}" = "empty" ]; then
-+           echo "The LUKSMeta slot ${SLT} on device ${DEV} is already empty." >&2
-+           return 1
-+        fi
-+
-+        if ! DATA_CODED="$(luksmeta load -d "${DEV}" -s "${SLT}")"; then
-+            echo "Cannot load data from ${DEV} slot:${SLT}!" >&2
-+            return 1
-+        fi
-+    elif cryptsetup isLuks --type luks2 "${DEV}"; then
-+        if ! valid_slot "${SLT}" "${MAX_LUKS2_SLOTS}"; then
-+            echo "Please, provide a valid key slot number; 0-31 for LUKS2" >&2
-+            return 1
-+        fi
-+
-+        local token_id
-+        token_id=$(cryptsetup luksDump "${DEV}" \
-+                    | grep -E -B1 "^\s+Keyslot:\s+${SLT}$" \
-+                    | head -n 1 | sed -rn 's|^\s+([0-9]+): clevis|\1|p')
-+        if [ -z "${token_id}" ]; then
-+            echo "Cannot load data from ${DEV} slot:${SLT}. No token found!" >&2
-+            return 1
-+        fi
-+
-+        local token
-+        token=$(cryptsetup token export --token-id "${token_id}" "${DEV}")
-+        DATA_CODED=$(jose fmt -j- -Og jwe -o- <<< "${token}" \
-+                     | jose jwe fmt -i- -c)
-+
-+        if [ -z "${DATA_CODED}" ]; then
-+            echo "Cannot load data from ${DEV} slot:${SLT}!" >&2
-+            return 1
-+        fi
-+    else
-+        echo "${DEV} is not a supported LUKS device!" >&2
-+        return 1
-+    fi
-+    echo "${DATA_CODED}"
-+}
-+
-+# Generate a key with the same entropy as the LUKS Master key of a given
-+# device.
-+generate_key() {
-+    local DEV="${1}"
-+
-+    if [ -z "${DEV}" ]; then
-+        echo "Please, specify a device." >&2
-+        return 1
-+    fi
-+
-+    local dump
-+    local filter
-+    dump=$(cryptsetup luksDump "${DEV}")
-+    if cryptsetup isLuks --type luks1 "${DEV}"; then
-+        filter=$(sed -rn 's|MK bits:[ \t]*([0-9]+)|\1|p' <<< "${dump}")
-+    elif cryptsetup isLuks --type luks2 "${DEV}"; then
-+        filter=$(sed -rn 's|^\s+Key:\s+([0-9]+) bits\s*$|\1|p' <<< "${dump}")
-+    else
-+        echo "${DEV} is not a supported LUKS device!" >&2
-+        return 1
-+    fi
-+    local bits
-+    bits=$(sort -n <<< "${filter}" | tail -n 1)
-+    pwmake "${bits}"
-+}
-+
-+findexe() {
-+    while read -r -d: path; do
-+        [ -f "${path}/${1}" ] && [ -x "${path}/${1}" ] && \
-+          echo "${path}/${1}" && return 0
-+    done <<< "${PATH}:"
-+    return 1
-+}
-+
-diff --git a/src/luks/clevis-luks-regen b/src/luks/clevis-luks-regen
-new file mode 100755
-index 0000000..9535ba3
---- /dev/null
-+++ b/src/luks/clevis-luks-regen
-@@ -0,0 +1,186 @@
-+#!/usr/bin/env bash
-+# vim: set tabstop=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
-+#
-+# Copyright (c) 2018 Red Hat, Inc.
-+# Author: Radovan Sroka <rsroka@redhat.com>
-+#
-+# This program is free software: you can redistribute it and/or modify
-+# it under the terms of the GNU General Public License as published by
-+# the Free Software Foundation, either version 3 of the License, or
-+# (at your option) any later version.
-+#
-+# This program is distributed in the hope that it will be useful,
-+# but WITHOUT ANY WARRANTY; without even the implied warranty of
-+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+# GNU General Public License for more details.
-+#
-+# You should have received a copy of the GNU General Public License
-+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
-+#
-+
-+. clevis-luks-common-functions
-+
-+SUMMARY="Regenerate LUKS metadata"
-+
-+if [ "$1" == "--summary" ]; then
-+    echo "$SUMMARY"
-+    exit 0
-+fi
-+
-+function usage_and_exit () {
-+    echo >&2
-+    echo "Usage: clevis luks regen -d DEV -s SLOT" >&2
-+    echo >&2
-+    echo "$SUMMARY" >&2
-+    echo >&2
-+    exit "$1"
-+}
-+
-+if [ "$#" -ne "4" ]; then
-+    usage_and_exit 1
-+fi
-+
-+while getopts "hd:s:" o; do
-+    case "$o" in
-+    d) DEV="$OPTARG";;
-+    h) usage_and_exit 0;;
-+    s) SLT="$OPTARG";;
-+    *) usage_and_exit 1;;
-+    esac
-+done
-+
-+function decode_luks_header () {
-+    if DATA_CODED="$(jose jwe fmt -i- <<< "$1")"; then
-+        DATA_CODED="$(jose fmt -j- -g protected -u- <<< "$DATA_CODED")"
-+        DATA_DECODED="$(jose b64 dec -i- <<< "$DATA_CODED")"
-+    else
-+        echo "Error decoding JWE protected header!" >&2
-+        exit 1
-+    fi
-+
-+    echo "$DATA_DECODED"
-+}
-+
-+function generate_cfg () {
-+    echo -n "{"
-+    DATA="$(decode_luks_header "$1")"
-+
-+    if ! P="$(jose fmt -j- -g clevis -g pin -u- <<< "$DATA")" || [ -z "$P" ]; then
-+        echo "Pin wasn't found in LUKS metadata!" >&2
-+        exit 1
-+    fi
-+
-+    if ! CONTENT="$(jose fmt -j- -g clevis -g "$P" -o- <<< "$DATA")" || [ -z "$CONTENT" ]; then
-+        echo "Content was not found!" >&2
-+    fi
-+
-+    # echo -n "\"$P\": ["
-+
-+    if [ "$P" = "tang" ] || [ "$P" = "http" ]; then
-+        URL="$(jose fmt -j- -g url -u- <<< "$CONTENT")"
-+        echo -n "\"url\":\"$URL\""
-+    elif [ "$P" = "sss" ]; then
-+        THRESHOLD="$(jose fmt -j- -g t -o- <<< "$CONTENT")"
-+        if [ -n "$THRESHOLD" ]; then
-+            echo -n "\"t\":$THRESHOLD,"
-+        fi
-+
-+        echo -n "\"pins\":{"
-+
-+        CNT=0
-+        PREV=""
-+        while ITEM="$(jose fmt -j- -g jwe -g"$CNT" -u- <<< "$CONTENT")"; do
-+            if [ -z "$ITEM" ]; then
-+                CNT=$(( CNT + 1 ))
-+                continue # in some cases it can be empty string
-+            fi
-+
-+            DD="$(decode_luks_header "$ITEM")"
-+
-+            if ! PP="$(jose fmt -j- -g clevis -g pin -u- <<< "$DD")" || [ -z "$PP" ]; then
-+                echo "Pin wasn't found in LUKS metadata!" >&2
-+                exit 1
-+            fi
-+
-+            if [ "$CNT" -eq 0 ]; then
-+                PREV="$PP"
-+                echo -n "\"$PP\":["
-+                echo -n "$(generate_cfg "$ITEM")"
-+            else
-+                if ! [ "$PREV" = "$PP" ]; then
-+                    echo -n "],\"$PP\":["
-+                    echo -n "$(generate_cfg "$ITEM")"
-+                else
-+                    echo -n ",$(generate_cfg "$ITEM")"
-+                fi
-+            fi
-+
-+            PREV="$PP"
-+            CNT=$(( CNT + 1 ))
-+        done
-+
-+        echo -n "]}"
-+
-+    else
-+        echo "Unknown pin $P!" >&2
-+        exit 1
-+    fi
-+
-+    echo -n "}"
-+}
-+
-+### get luks metadata
-+
-+if [ -z "$DEV" ]; then
-+    echo "Did not specify a device!" >&2
-+    exit 1
-+fi
-+
-+if [ -z "$SLT" ]; then
-+    echo "Did not specify a slot!" >&2
-+    exit 1
-+fi
-+
-+if ! OLD_LUKS_CODED="$(clevis_luks_read_slot "$DEV" "$SLT")"; then
-+    echo "Error reading metadata from LUKS device!" >&2
-+    exit 1
-+fi
-+
-+### ----------------------------------------------------------------------
-+
-+DECODED="$(decode_luks_header "$OLD_LUKS_CODED")"
-+
-+if ! PIN="$(jose fmt -j- -g clevis -g pin -u- <<< "$DECODED")" || [ -z "$PIN" ]; then
-+    echo "Pin wasn't found in LUKS metadata!" >&2
-+    exit 1
-+fi
-+
-+CFG="$(generate_cfg "$OLD_LUKS_CODED")"
-+
-+### ----------------------------------------------------------------------
-+
-+echo "Regenerating with:"
-+echo "PIN: $PIN"
-+echo "CONFIG: $CFG"
-+
-+trap 'echo "Ignoring CONTROL-C!"' INT TERM
-+
-+# Get the existing key.
-+read -r -s -p "Enter existing LUKS password: " existing_key; echo
-+
-+# Check if the key is valid.
-+if ! cryptsetup luksOpen --test-passphrase "${DEV}" <<< "${existing_key}"; then
-+    exit 1
-+fi
-+
-+if ! clevis luks unbind -d "${DEV}" -s "${SLT}" -f; then
-+    echo "Error during unbind of rotated key from slot:$SLT in $DEV" >&2
-+    exit 1
-+fi
-+
-+if ! clevis luks bind -d "${DEV}" -s "${SLT}" "${PIN}" "${CFG}" -k - <<< "${existing_key}"; then
-+    echo "Error during bind of new key from slot:$SLT in $DEV" >&2
-+    exit 1
-+fi
-+
-+echo "Keys were succesfully rotated."
-diff --git a/src/luks/clevis-luks-regen.1.adoc b/src/luks/clevis-luks-regen.1.adoc
-new file mode 100644
-index 0000000..3cd6b7c
---- /dev/null
-+++ b/src/luks/clevis-luks-regen.1.adoc
-@@ -0,0 +1,36 @@
-+CLEVIS-LUKS-REGEN(1)
-+=====================
-+:doctype: manpage
-+
-+
-+== NAME
-+
-+clevis-luks-regen - Regenerates LUKS metadata
-+
-+== SYNOPSIS
-+
-+*clevis luks regen* -d DEV -s SLT
-+
-+== OVERVIEW
-+
-+The *clevis luks regen* command regenerates the LUKS metadata for a given slot in a LUKS device. It effectively
-+performs an operation equivalent to *clevis luks unbind* and *clevis luks bind* for rebinding said slot and device.
-+
-+== OPTIONS
-+
-+* *-d* _DEV_ :
-+  The bound LUKS device
-+
-+* *-s* _SLT_ :
-+  The slot or key slot number for rebinding. Note that it requires that such slot is currently bound by clevis.
-+
-+== EXAMPLE
-+
-+    Regenerate the binding of slot 1 from /dev/sda1:
-+
-+    # clevis luks regen -d /dev/sda1 -s 1
-+
-+== SEE ALSO
-+
-+link:clevis-luks-bind.1.adoc[*clevis-luks-bind*(1)]
-+link:clevis-luks-unbind.1.adoc[*clevis-luks-unbind*(1)]
 diff --git a/src/luks/clevis-luks-report b/src/luks/clevis-luks-report
 new file mode 100755
 index 0000000..f047256
@@ -831,17 +442,13 @@ index 0000000..cf42afe
 +
 +link:clevis-luks-regen.1.adoc[*clevis-luks-regen*(1)]
 diff --git a/src/luks/meson.build b/src/luks/meson.build
-index 1f64ab0..7c045c4 100644
+index f21388d..ee588c3 100644
 --- a/src/luks/meson.build
 +++ b/src/luks/meson.build
-@@ -15,6 +15,18 @@ if libcryptsetup.found() and luksmeta.found() and pwmake.found()
-   bins += join_paths(meson.current_source_dir(), 'clevis-luks-bind')
-   mans += join_paths(meson.current_source_dir(), 'clevis-luks-bind.1')
+@@ -47,6 +47,13 @@ if libcryptsetup.found() and luksmeta.found() and pwmake.found()
  
-+  bins += join_paths(meson.current_source_dir(), 'clevis-luks-common-functions')
-+
-+  bins += join_paths(meson.current_source_dir(), 'clevis-luks-regen')
-+  mans += join_paths(meson.current_source_dir(), 'clevis-luks-regen.1')
+   bins += join_paths(meson.current_source_dir(), 'clevis-luks-regen')
+   mans += join_paths(meson.current_source_dir(), 'clevis-luks-regen.1')
 +
 +  bins += join_paths(meson.current_source_dir(), 'clevis-luks-report')
 +  bins += join_paths(meson.current_source_dir(), 'clevis-luks-report-compare')
@@ -849,10 +456,9 @@ index 1f64ab0..7c045c4 100644
 +  bins += join_paths(meson.current_source_dir(), 'clevis-luks-report-sss')
 +  bins += join_paths(meson.current_source_dir(), 'clevis-luks-report-tang')
 +  mans += join_paths(meson.current_source_dir(), 'clevis-luks-report.1')
-+
-   mans += join_paths(meson.current_source_dir(), 'clevis-luks-unlockers.7')
  else
    warning('Will not install LUKS support due to missing dependencies!')
+ endif
 -- 
-2.21.0
+2.18.4
 
