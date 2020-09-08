@@ -2,7 +2,7 @@
 
 Name:           clevis
 Version:        11
-Release:        9%{?dist}
+Release:        9%{?dist}.1
 Summary:        Automated decryption framework
 
 License:        GPLv3+
@@ -22,6 +22,7 @@ Patch10: Add-rd.neednet-1-to-cmdline-only-if-there-are-device.patch
 Patch11: Improve-tests-speed.patch
 Patch12: Use-one-clevis-luks-askpass-per-device.patch
 Patch13: Improve-clevis-luks-regen-no-unbind-in-every-case.patch
+Patch14: luks-fix-handling-of-devices-in-clevis-luks-askpass-.patch
 
 BuildRequires:  gcc
 BuildRequires:  meson
@@ -196,6 +197,10 @@ exit 0
 %attr(4755, root, root) %{_libexecdir}/%{name}-luks-udisks2
 
 %changelog
+* Mon Jul 06 2020 Sergio Correia <scorreia@redhat.com> - 11-9.1
+- Fix handling of device names in clevis-luks-askpass
+  Resolves: rhbz#1849593
+
 * Wed Feb 02 2020 Sergio Correia <scorreia@redhat.com> - 11-9
 - Improve clevis luks regen not to unbind+bind in every case
   Resolves: rhbz#1795675
