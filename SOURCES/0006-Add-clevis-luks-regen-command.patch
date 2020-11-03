@@ -1,49 +1,82 @@
-From 5536f15b9235cb6ae1b79a5ad1d96a8ea97b3113 Mon Sep 17 00:00:00 2001
+From 158bdeda3ca961b0e615c8adfc58b61e1a1ba5c7 Mon Sep 17 00:00:00 2001
 From: Sergio Correia <scorreia@redhat.com>
-Date: Wed, 29 Jan 2020 06:29:32 -0500
-Subject: [PATCH] Improve clevis luks regen; no unbind in every case
+Date: Wed, 13 May 2020 23:55:41 -0300
+Subject: [PATCH 6/8] Add clevis luks regen command
 
-When updating the metadata -- likely due to a tang key rotation --,
-clevis will not do unbind + bind in every case.
+The clevis luks regen command regenerates the LUKS binding for a given
+device/slot, using the same configuration of the existing binding.
 
-Now we have 2 cases to be handled:
-1) we have the key for the slot being rotated; in this case, the
-   rotation happens in-place
+Example:
 
-2) we don't have the key for the slot being rotated; in this case,
-   we have to re-add the keyslot with updated info.
+clevis luks list -d /dev/sda1
+1: tang '{"url":"http://tang.server"}'
+2: tpm2 '{"hash":"sha256","key":"ecc"}'
 
-Added also mechanisms for backup + restore of the LUKS header/slots,
-so that we can revert back to the original state if clevis luks regen
-fails.
+To rotate the binding in slot 1, we can use the following:
+clevis luks regen -d /dev/sda1 -s 1
+
+The new binding will use the existing configuration, namely:
+'{"url":"http://tang.server"}', with the `tang' pin.
 ---
- src/luks/clevis-luks-common-functions  | 202 ++++++++++++++++++++++
- src/luks/clevis-luks-pass              |   5 +-
- src/luks/clevis-luks-regen             | 223 ++++++++++++-------------
- src/luks/tests/backup-restore-luks1    | 114 +++++++++++++
- src/luks/tests/backup-restore-luks2    | 115 +++++++++++++
- src/luks/tests/meson.build             |   7 +
- src/luks/tests/regen-inplace-luks1     |  98 +++++++++++
- src/luks/tests/regen-inplace-luks2     |  99 +++++++++++
- src/luks/tests/regen-not-inplace-luks1 |  95 +++++++++++
- src/luks/tests/regen-not-inplace-luks2 |  96 +++++++++++
- src/luks/tests/tests-common-functions  |  27 ++-
- 11 files changed, 966 insertions(+), 115 deletions(-)
+ src/luks/clevis-luks-common-functions    | 230 +++++++++++++++++++++++
+ src/luks/clevis-luks-pass                |   5 +-
+ src/luks/clevis-luks-regen               | 185 ++++++++++++++++++
+ src/luks/clevis-luks-regen.1.adoc        |  48 +++++
+ src/luks/meson.build                     |   3 +
+ src/luks/tests/backup-restore-luks1      | 114 +++++++++++
+ src/luks/tests/backup-restore-luks2      | 115 ++++++++++++
+ src/luks/tests/meson.build               |   6 +
+ src/luks/tests/meson.build.orig          | 110 +++++++++++
+ src/luks/tests/regen-inplace-luks1       |  98 ++++++++++
+ src/luks/tests/regen-inplace-luks2       |  99 ++++++++++
+ src/luks/tests/regen-not-inplace-luks1   |  95 ++++++++++
+ src/luks/tests/regen-not-inplace-luks2   |  96 ++++++++++
+ src/luks/tests/tests-common-functions.in |  26 +++
+ 14 files changed, 1228 insertions(+), 2 deletions(-)
+ create mode 100755 src/luks/clevis-luks-regen
+ create mode 100644 src/luks/clevis-luks-regen.1.adoc
  create mode 100755 src/luks/tests/backup-restore-luks1
  create mode 100755 src/luks/tests/backup-restore-luks2
+ create mode 100644 src/luks/tests/meson.build.orig
  create mode 100755 src/luks/tests/regen-inplace-luks1
  create mode 100755 src/luks/tests/regen-inplace-luks2
  create mode 100755 src/luks/tests/regen-not-inplace-luks1
  create mode 100755 src/luks/tests/regen-not-inplace-luks2
 
 diff --git a/src/luks/clevis-luks-common-functions b/src/luks/clevis-luks-common-functions
-index 9ba1812..2a1af26 100644
+index 36f0bfd..5b515ad 100644
 --- a/src/luks/clevis-luks-common-functions
 +++ b/src/luks/clevis-luks-common-functions
-@@ -314,3 +314,205 @@ clevis_luks_read_pins_from_slot() {
-     fi
-     printf "%s: %s\n" "${SLOT}" "${cfg}"
+@@ -325,3 +325,233 @@ clevis_luks_unlock_device() {
+ 
+     return 1
  }
++
++# Generate a key with the same entropy as the LUKS master key of a given
++# device.
++generate_key() {
++    local DEV="${1}"
++
++    if [ -z "${DEV}" ]; then
++        echo "Please, specify a device." >&2
++        return 1
++    fi
++
++    local dump
++    local filter
++    dump=$(cryptsetup luksDump "${DEV}")
++    if cryptsetup isLuks --type luks1 "${DEV}"; then
++        filter=$(sed -rn 's|MK bits:[ \t]*([0-9]+)|\1|p' <<< "${dump}")
++    elif cryptsetup isLuks --type luks2 "${DEV}"; then
++        filter=$(sed -rn 's|^\s+Key:\s+([0-9]+) bits\s*$|\1|p' <<< "${dump}")
++    else
++        echo "${DEV} is not a supported LUKS device!" >&2
++        return 1
++    fi
++    local bits
++    bits=$(sort -n <<< "${filter}" | tail -n 1)
++    pwmake "${bits}"
++}
 +
 +# clevis_luks1_save_slot() works with LUKS1 devices and it saves a given JWE
 +# to a specific device and slot. The last parameter indicates whether we
@@ -197,7 +230,8 @@ index 9ba1812..2a1af26 100644
 +    [ -z "${DEV}" ] && return 1
 +    [ -z "${TMP}" ] && return 1
 +
-+    local HDR="${TMP}/$(basename "${DEV}").header"
++    local HDR
++    HDR="${TMP}/$(basename "${DEV}").header"
 +    if ! cryptsetup luksHeaderBackup "${DEV}" --batch-mode \
 +            --header-backup-file "${HDR}"; then
 +        echo "Error backing up LUKS header from ${DEV}" >&2
@@ -224,7 +258,8 @@ index 9ba1812..2a1af26 100644
 +    [ -z "${DEV}" ] && return 1
 +    [ -z "${TMP}" ] && return 1
 +
-+    local HDR="${TMP}/$(basename "${DEV}").header"
++    local HDR
++    HDR="${TMP}/$(basename "${DEV}").header"
 +    if [ ! -e "${HDR}" ]; then
 +        echo "LUKS header backup does not exist" >&2
 +        return 1
@@ -262,30 +297,42 @@ index 1ce8c4c..d31bc17 100755
  fi
 +echo -n "${passphrase}"
 diff --git a/src/luks/clevis-luks-regen b/src/luks/clevis-luks-regen
-index 9535ba3..44fd673 100755
---- a/src/luks/clevis-luks-regen
+new file mode 100755
+index 0000000..44fd673
+--- /dev/null
 +++ b/src/luks/clevis-luks-regen
-@@ -1,8 +1,9 @@
--#!/usr/bin/env bash
+@@ -0,0 +1,185 @@
 +#!/usr/bin/bash
- # vim: set tabstop=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
- #
- # Copyright (c) 2018 Red Hat, Inc.
- # Author: Radovan Sroka <rsroka@redhat.com>
++# vim: set tabstop=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
++#
++# Copyright (c) 2018 Red Hat, Inc.
++# Author: Radovan Sroka <rsroka@redhat.com>
 +# Author: Sergio Correia <scorreia@redhat.com>
- #
- # This program is free software: you can redistribute it and/or modify
- # it under the terms of the GNU General Public License as published by
-@@ -28,19 +29,27 @@ if [ "$1" == "--summary" ]; then
- fi
- 
- function usage_and_exit () {
--    echo >&2
--    echo "Usage: clevis luks regen -d DEV -s SLOT" >&2
--    echo >&2
--    echo "$SUMMARY" >&2
--    echo >&2
--    exit "$1"
++#
++# This program is free software: you can redistribute it and/or modify
++# it under the terms of the GNU General Public License as published by
++# the Free Software Foundation, either version 3 of the License, or
++# (at your option) any later version.
++#
++# This program is distributed in the hope that it will be useful,
++# but WITHOUT ANY WARRANTY; without even the implied warranty of
++# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++# GNU General Public License for more details.
++#
++# You should have received a copy of the GNU General Public License
++# along with this program.  If not, see <http://www.gnu.org/licenses/>.
++#
++
++. clevis-luks-common-functions
++
++SUMMARY="Regenerate LUKS metadata"
++
++if [ "$1" == "--summary" ]; then
++    echo "$SUMMARY"
++    exit 0
++fi
++
++function usage_and_exit () {
 +    exec >&2
 +    echo "Usage: clevis luks regen -d DEV -s SLOT"
 +    echo
@@ -296,11 +343,8 @@ index 9535ba3..44fd673 100755
 +    echo "  -s SLT  The LUKS slot to use"
 +    echo
 +    exit "${1}"
- }
- 
--if [ "$#" -ne "4" ]; then
--    usage_and_exit 1
--fi
++}
++
 +on_exit() {
 +    if [ ! -d "${TMP}" ] || ! rm -rf "${TMP}"; then
 +        echo "Delete temporary files failed!" >&2
@@ -308,142 +352,49 @@ index 9535ba3..44fd673 100755
 +        exit 1
 +    fi
 +}
- 
--while getopts "hd:s:" o; do
++
 +while getopts ":hfd:s:" o; do
-     case "$o" in
-     d) DEV="$OPTARG";;
-     h) usage_and_exit 0;;
-@@ -49,88 +58,6 @@ while getopts "hd:s:" o; do
-     esac
- done
- 
--function decode_luks_header () {
--    if DATA_CODED="$(jose jwe fmt -i- <<< "$1")"; then
--        DATA_CODED="$(jose fmt -j- -g protected -u- <<< "$DATA_CODED")"
--        DATA_DECODED="$(jose b64 dec -i- <<< "$DATA_CODED")"
--    else
--        echo "Error decoding JWE protected header!" >&2
--        exit 1
--    fi
--
--    echo "$DATA_DECODED"
--}
--
--function generate_cfg () {
--    echo -n "{"
--    DATA="$(decode_luks_header "$1")"
--
--    if ! P="$(jose fmt -j- -g clevis -g pin -u- <<< "$DATA")" || [ -z "$P" ]; then
--        echo "Pin wasn't found in LUKS metadata!" >&2
--        exit 1
--    fi
--
--    if ! CONTENT="$(jose fmt -j- -g clevis -g "$P" -o- <<< "$DATA")" || [ -z "$CONTENT" ]; then
--        echo "Content was not found!" >&2
--    fi
--
--    # echo -n "\"$P\": ["
--
--    if [ "$P" = "tang" ] || [ "$P" = "http" ]; then
--        URL="$(jose fmt -j- -g url -u- <<< "$CONTENT")"
--        echo -n "\"url\":\"$URL\""
--    elif [ "$P" = "sss" ]; then
--        THRESHOLD="$(jose fmt -j- -g t -o- <<< "$CONTENT")"
--        if [ -n "$THRESHOLD" ]; then
--            echo -n "\"t\":$THRESHOLD,"
--        fi
--
--        echo -n "\"pins\":{"
--
--        CNT=0
--        PREV=""
--        while ITEM="$(jose fmt -j- -g jwe -g"$CNT" -u- <<< "$CONTENT")"; do
--            if [ -z "$ITEM" ]; then
--                CNT=$(( CNT + 1 ))
--                continue # in some cases it can be empty string
--            fi
--
--            DD="$(decode_luks_header "$ITEM")"
--
--            if ! PP="$(jose fmt -j- -g clevis -g pin -u- <<< "$DD")" || [ -z "$PP" ]; then
--                echo "Pin wasn't found in LUKS metadata!" >&2
--                exit 1
--            fi
--
--            if [ "$CNT" -eq 0 ]; then
--                PREV="$PP"
--                echo -n "\"$PP\":["
--                echo -n "$(generate_cfg "$ITEM")"
--            else
--                if ! [ "$PREV" = "$PP" ]; then
--                    echo -n "],\"$PP\":["
--                    echo -n "$(generate_cfg "$ITEM")"
--                else
--                    echo -n ",$(generate_cfg "$ITEM")"
--                fi
--            fi
--
--            PREV="$PP"
--            CNT=$(( CNT + 1 ))
--        done
--
--        echo -n "]}"
--
--    else
--        echo "Unknown pin $P!" >&2
--        exit 1
--    fi
--
--    echo -n "}"
--}
--
--### get luks metadata
--
- if [ -z "$DEV" ]; then
-     echo "Did not specify a device!" >&2
-     exit 1
-@@ -141,23 +68,14 @@ if [ -z "$SLT" ]; then
-     exit 1
- fi
- 
--if ! OLD_LUKS_CODED="$(clevis_luks_read_slot "$DEV" "$SLT")"; then
--    echo "Error reading metadata from LUKS device!" >&2
--    exit 1
--fi
--
- ### ----------------------------------------------------------------------
--
--DECODED="$(decode_luks_header "$OLD_LUKS_CODED")"
--
--if ! PIN="$(jose fmt -j- -g clevis -g pin -u- <<< "$DECODED")" || [ -z "$PIN" ]; then
--    echo "Pin wasn't found in LUKS metadata!" >&2
++    case "$o" in
++    d) DEV="$OPTARG";;
++    h) usage_and_exit 0;;
++    s) SLT="$OPTARG";;
++    *) usage_and_exit 1;;
++    esac
++done
++
++if [ -z "$DEV" ]; then
++    echo "Did not specify a device!" >&2
++    exit 1
++fi
++
++if [ -z "$SLT" ]; then
++    echo "Did not specify a slot!" >&2
++    exit 1
++fi
++
++### ----------------------------------------------------------------------
 +if ! pin_cfg=$(clevis luks list -d "${DEV}" -s "${SLT}" 2>/dev/null); then
 +    echo "Error obtaining current configuration of device ${DEV}:${SLT}" >&2
-     exit 1
- fi
- 
--CFG="$(generate_cfg "$OLD_LUKS_CODED")"
--
--### ----------------------------------------------------------------------
++    exit 1
++fi
++
 +PIN=$(echo "${pin_cfg}" | awk '{ print $2 }')
 +CFG=$(echo "${pin_cfg}" | awk '{ print $3 }' | tr -d "'")
- 
- echo "Regenerating with:"
- echo "PIN: $PIN"
-@@ -166,20 +84,101 @@ echo "CONFIG: $CFG"
- trap 'echo "Ignoring CONTROL-C!"' INT TERM
- 
- # Get the existing key.
--read -r -s -p "Enter existing LUKS password: " existing_key; echo
++
++echo "Regenerating with:"
++echo "PIN: $PIN"
++echo "CONFIG: $CFG"
++
++trap 'echo "Ignoring CONTROL-C!"' INT TERM
++
++# Get the existing key.
 +if ! existing_key=$(clevis luks pass -d "${DEV}" -s "${SLT}" 2>/dev/null); then
 +    # We failed to obtain the passphrase for the slot -- perhaps
 +    # it was rotated? --, so let's request user input.
 +    read -r -s -p "Enter existing LUKS password: " existing_key; echo
 +fi
- 
- # Check if the key is valid.
--if ! cryptsetup luksOpen --test-passphrase "${DEV}" <<< "${existing_key}"; then
++
++# Check if the key is valid.
 +if ! cryptsetup open --test-passphrase "${DEV}" <<< "${existing_key}"; then
 +    exit 1
 +fi
@@ -480,11 +431,9 @@ index 9535ba3..44fd673 100755
 +# Backup LUKS header.
 +if ! clevis_luks_backup_dev "${DEV}" "${TMP}"; then
 +    echo "Error while trying to back up LUKS header from ${DEV}" >&2
-     exit 1
- fi
- 
--if ! clevis luks unbind -d "${DEV}" -s "${SLT}" -f; then
--    echo "Error during unbind of rotated key from slot:$SLT in $DEV" >&2
++    exit 1
++fi
++
 +restore_device() {
 +    local DEV="${1}"
 +    local TMP="${2}"
@@ -525,20 +474,87 @@ index 9535ba3..44fd673 100755
 +if ! clevis_luks_save_slot "${DEV}" "${SLT}" "${jwe}" "overwrite"; then
 +    echo "Error updating metadata in ${DEV}:${SLT}" >&2
 +    restore_device "${DEV}" "${TMP}"
-     exit 1
- fi
- 
--if ! clevis luks bind -d "${DEV}" -s "${SLT}" "${PIN}" "${CFG}" -k - <<< "${existing_key}"; then
--    echo "Error during bind of new key from slot:$SLT in $DEV" >&2
++    exit 1
++fi
++
 +# Now make sure that we can unlock this device after the change.
 +# If we can't, undo the changes.
 +if ! cryptsetup open --test-passphrase --key-slot "${SLT}" "${DEV}" 2>/dev/null \
 +        <<< $(clevis luks pass -d "${DEV}" -s "${SLT}" 2>/dev/null); then
 +    echo "Invalid configuration detected after rebinding. Reverting changes."
 +    restore_device "${DEV}" "${TMP}"
-     exit 1
- fi
++    exit 1
++fi
++
++echo "Keys were succesfully rotated."
+diff --git a/src/luks/clevis-luks-regen.1.adoc b/src/luks/clevis-luks-regen.1.adoc
+new file mode 100644
+index 0000000..763fa1e
+--- /dev/null
++++ b/src/luks/clevis-luks-regen.1.adoc
+@@ -0,0 +1,48 @@
++CLEVIS-LUKS-REGEN(1)
++=====================
++:doctype: manpage
++
++
++== NAME
++
++clevis-luks-regen - Regenerates LUKS binding
++
++== SYNOPSIS
++
++*clevis luks regen* -d DEV -s SLT
++
++== OVERVIEW
++
++The *clevis luks regen* command regenerates the LUKS binding for a given slot in a LUKS device, using the same configuration of the
++existing binding. Its operation can be compared to performing *clevis luks unbind* and *clevis luks bind* for rebinding said slot and device.
++This is useful when rotating keys.
++
++== OPTIONS
++
++* *-d* _DEV_ :
++  The bound LUKS device
++
++* *-s* _SLT_ :
++  The slot or key slot number for rebinding. Note that it requires that such slot is currently bound by clevis.
++
++== EXAMPLE
++
++    Let's start by using clevis luks list to see the current binding configuration in /dev/sda1:
++
++    # clevis luks list -d /dev/sda1
++    1: tang '{"url":"http://tang.server"}'
++    2: tpm2 '{"hash":"sha256","key":"ecc"}'
++
++    We see that slot 1 in /dev/sda1 has a tang binding with the following configuration:
++    '{"url":"http://tang.server"}'
++
++    Now let's do the rebinding of slot 1:
++    # clevis luks regen -d /dev/sda1 -s 1
++
++    After a successful operation, we will have the new binding using the same configuration that was already in place.
++
++== SEE ALSO
++
++link:clevis-luks-list.1.adoc[*clevis-luks-list*(1)]
++link:clevis-luks-bind.1.adoc[*clevis-luks-bind*(1)]
++link:clevis-luks-unbind.1.adoc[*clevis-luks-unbind*(1)]
+diff --git a/src/luks/meson.build b/src/luks/meson.build
+index fda2ca8..f21388d 100644
+--- a/src/luks/meson.build
++++ b/src/luks/meson.build
+@@ -44,6 +44,9 @@ if libcryptsetup.found() and luksmeta.found() and pwmake.found()
  
+   bins += join_paths(meson.current_source_dir(), 'clevis-luks-pass')
+   mans += join_paths(meson.current_source_dir(), 'clevis-luks-pass.1')
++
++  bins += join_paths(meson.current_source_dir(), 'clevis-luks-regen')
++  mans += join_paths(meson.current_source_dir(), 'clevis-luks-regen.1')
+ else
+   warning('Will not install LUKS support due to missing dependencies!')
+ endif
 diff --git a/src/luks/tests/backup-restore-luks1 b/src/luks/tests/backup-restore-luks1
 new file mode 100755
 index 0000000..733a4b6
@@ -781,11 +797,11 @@ index 0000000..a3b8608
 +! wait "${PID}"
 +unset PID
 diff --git a/src/luks/tests/meson.build b/src/luks/tests/meson.build
-index 248d2ea..4e0a6cb 100644
+index 4757c4b..dbef9bf 100644
 --- a/src/luks/tests/meson.build
 +++ b/src/luks/tests/meson.build
-@@ -35,6 +35,9 @@ else
-   warning('Will not run "clevis luks list" tests due to missing jq dependency')
+@@ -87,6 +87,9 @@ if has_tang
+   test('unlock-tang-luks1', find_program('unlock-tang-luks1'), env: env, timeout: 90)
  endif
  test('pass-tang-luks1', find_program('pass-tang-luks1'), env: env)
 +test('backup-restore-luks1', find_program('backup-restore-luks1'), env: env)
@@ -794,14 +810,130 @@ index 248d2ea..4e0a6cb 100644
  
  # LUKS2 tests go here, and they get included if we get support for it, based
  # on the cryptsetup version.
-@@ -45,3 +48,7 @@ if jq.found()
-   test('list-sss-tang-luks2', find_program('list-sss-tang-luks2'), env: env, timeout: 60)
+@@ -107,4 +110,7 @@ if luksmeta_data.get('OLD_CRYPTSETUP') == '0'
+     test('unlock-tang-luks2', find_program('unlock-tang-luks2'), env: env, timeout: 120)
+   endif
+   test('pass-tang-luks2', find_program('pass-tang-luks2'), env: env, timeout: 60)
++  test('backup-restore-luks2', find_program('backup-restore-luks2'), env:env, timeout: 90)
++  test('regen-inplace-luks2', find_program('regen-inplace-luks2'), env: env, timeout: 90)
++  test('regen-not-inplace-luks2', find_program('regen-not-inplace-luks2'), env: env, timeout: 90)
  endif
- test('pass-tang-luks2', find_program('pass-tang-luks2'), env: env, timeout: 60)
-+test('backup-restore-luks2', find_program('backup-restore-luks2'), env:env, timeout: 90)
-+test('regen-inplace-luks2', find_program('regen-inplace-luks2'), env: env, timeout: 90)
-+test('regen-not-inplace-luks2', find_program('regen-not-inplace-luks2'), env: env, timeout: 90)
+diff --git a/src/luks/tests/meson.build.orig b/src/luks/tests/meson.build.orig
+new file mode 100644
+index 0000000..4757c4b
+--- /dev/null
++++ b/src/luks/tests/meson.build.orig
+@@ -0,0 +1,110 @@
++actv = find_program(
++  'systemd-socket-activate',
++  'systemd-activate',
++  required: false
++)
 +
++# We use jq for comparing the pin config in the clevis luks list tests.
++jq = find_program('jq', required: false)
++
++# we use systemd-socket-activate for running test tang servers.
++actv = find_program(
++  'systemd-socket-activate',
++  'systemd-activate',
++  required: false
++)
++
++kgen = find_program(
++  join_paths(libexecdir, 'tangd-keygen'),
++  join_paths(get_option('prefix'), get_option('libdir'), 'tangd-keygen'),
++  join_paths(get_option('prefix'), get_option('libexecdir'), 'tangd-keygen'),
++  join_paths('/', 'usr', get_option('libdir'), 'tangd-keygen'),
++  join_paths('/', 'usr', get_option('libexecdir'), 'tangd-keygen'),
++  required: false
++)
++tang = find_program(
++  join_paths(libexecdir, 'tangd'),
++  join_paths(get_option('prefix'), get_option('libdir'), 'tangd'),
++  join_paths(get_option('prefix'), get_option('libexecdir'), 'tangd'),
++  join_paths('/', 'usr', get_option('libdir'), 'tangd'),
++  join_paths('/', 'usr', get_option('libexecdir'), 'tangd'),
++  required: false
++)
++
++common_functions = configure_file(input: 'tests-common-functions.in',
++  output: 'tests-common-functions',
++  configuration: luksmeta_data,
++  install: false
++)
++
++env = environment()
++env.prepend('PATH',
++  join_paths(meson.source_root(), 'src'),
++  join_paths(meson.source_root(), 'src', 'luks'),
++  join_paths(meson.source_root(), 'src', 'pins', 'sss'),
++  join_paths(meson.source_root(), 'src', 'pins', 'tang'),
++  join_paths(meson.source_root(), 'src', 'pins', 'tpm2'),
++  meson.current_source_dir(),
++  meson.current_build_dir(),
++  join_paths(meson.build_root(), 'src'),
++  join_paths(meson.build_root(), 'src', 'luks'),
++  join_paths(meson.build_root(), 'src', 'pins', 'sss'),
++  join_paths(meson.build_root(), 'src', 'pins', 'tang'),
++  join_paths(meson.build_root(), 'src', 'pins', 'tpm2'),
++  libexecdir,
++  '/usr/libexec',
++  separator: ':'
++)
++env.set('SD_ACTIVATE', actv.path())
++
++has_tang = false
++if actv.found() and kgen.found() and tang.found()
++  has_tang = true
++  env.set('SD_ACTIVATE', actv.path())
++  env.set('TANGD_KEYGEN', kgen.path())
++  env.set('TANGD', tang.path())
++endif
++
++test('bind-wrong-pass-luks1', find_program('bind-wrong-pass-luks1'), env: env)
++test('bind-luks1', find_program('bind-luks1'), env: env)
++test('unbind-unbound-slot-luks1', find_program('unbind-unbound-slot-luks1'), env: env)
++test('unbind-luks1', find_program('unbind-luks1'), env: env)
++test('bind-key-file-non-interactive', find_program('bind-key-file-non-interactive-luks1'), env: env)
++test('bind-pass-with-newline', find_program('bind-pass-with-newline-luks1'), env: env)
++test('bind-pass-with-newline-keyfile', find_program('bind-pass-with-newline-keyfile-luks1'), env: env)
++# Bug #70.
++test('bind-already-used-luksmeta-slot', find_program('bind-already-used-luksmeta-slot'), env: env, timeout: 60)
++
++if jq.found()
++  test('list-recursive-luks1', find_program('list-recursive-luks1'), env: env)
++  test('list-tang-luks1', find_program('list-tang-luks1'), env: env)
++  test('list-sss-tang-luks1', find_program('list-sss-tang-luks1'), env: env)
++else
++  warning('Will not run "clevis luks list" tests due to missing jq dependency')
++endif
++
++if has_tang
++  test('unlock-tang-luks1', find_program('unlock-tang-luks1'), env: env, timeout: 90)
++endif
++test('pass-tang-luks1', find_program('pass-tang-luks1'), env: env)
++
++# LUKS2 tests go here, and they get included if we get support for it, based
++# on the cryptsetup version.
++# Binding LUKS2 takes longer, so timeout is increased for a few tests.
++if luksmeta_data.get('OLD_CRYPTSETUP') == '0'
++  test('bind-wrong-pass-luks2', find_program('bind-wrong-pass-luks2'), env: env)
++  test('bind-luks2', find_program('bind-luks2'), env: env, timeout: 60)
++  test('unbind-unbound-slot-luks2', find_program('unbind-unbound-slot-luks2'), env: env)
++  test('unbind-luks2', find_program('unbind-luks2'), env: env, timeout: 60)
++
++  if jq.found()
++    test('list-recursive-luks2', find_program('list-recursive-luks2'), env: env, timeout: 60)
++    test('list-tang-luks2', find_program('list-tang-luks2'), env: env, timeout: 60)
++    test('list-sss-tang-luks2', find_program('list-sss-tang-luks2'), env: env, timeout: 60)
++  endif
++
++  if has_tang
++    test('unlock-tang-luks2', find_program('unlock-tang-luks2'), env: env, timeout: 120)
++  endif
++  test('pass-tang-luks2', find_program('pass-tang-luks2'), env: env, timeout: 60)
++endif
 diff --git a/src/luks/tests/regen-inplace-luks1 b/src/luks/tests/regen-inplace-luks1
 new file mode 100755
 index 0000000..3a42ced
@@ -1214,23 +1346,15 @@ index 0000000..dc91449
 +kill -9 "${PID}"
 +! wait "${PID}"
 +unset PID
-diff --git a/src/luks/tests/tests-common-functions b/src/luks/tests/tests-common-functions
-index 7758876..1139f09 100644
---- a/src/luks/tests/tests-common-functions
-+++ b/src/luks/tests/tests-common-functions
-@@ -63,7 +63,7 @@ new_device() {
-         return 0
-     fi
- 
--    fallocate -l16M "${DEV}"
-+    fallocate -l64M "${DEV}"
-     local extra_options='--pbkdf pbkdf2 --pbkdf-force-iterations 1000'
-     cryptsetup luksFormat --type "${LUKS}" ${extra_options} --batch-mode --force-password "${DEV}" <<< "${DEFAULT_PASS}"
-     # Caching the just-formatted device for possible reuse.
-@@ -83,4 +83,29 @@ pin_cfg_equal() {
-          <(jq -S . < <(echo -n "${cfg2}"))
+diff --git a/src/luks/tests/tests-common-functions.in b/src/luks/tests/tests-common-functions.in
+index 7b3fdad..6101f28 100755
+--- a/src/luks/tests/tests-common-functions.in
++++ b/src/luks/tests/tests-common-functions.in
+@@ -229,5 +229,31 @@ tang_get_adv() {
+     curl -o "${adv}" http://"${TANG_HOST}":"${port}"/adv
  }
  
++# Regenerate binding.
 +clevis_regen() {
 +    local DEV="${1}"
 +    local SLT="${2}"
@@ -1256,7 +1380,8 @@ index 7758876..1139f09 100644
 +    return "${ret}"
 +}
 +
+ export TANG_HOST=127.0.0.1
  export DEFAULT_PASS='just-some-test-password-here'
 -- 
-2.18.2
+2.18.4
 
