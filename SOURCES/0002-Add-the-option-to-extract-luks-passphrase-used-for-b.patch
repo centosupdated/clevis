@@ -1,7 +1,7 @@
-From e3641a7193adac1cea525c093f39679c2cfa22c9 Mon Sep 17 00:00:00 2001
-From: Sergio Correia <scorreia@redhat.com>
-Date: Wed, 13 May 2020 23:53:38 -0300
-Subject: [PATCH 5/8] Add the option to extract luks passphrase used for
+From aa52396c35e76aabd085a819b08167d559042a20 Mon Sep 17 00:00:00 2001
+From: rpm-build <rpm-build>
+Date: Tue, 3 Nov 2020 08:42:48 -0300
+Subject: [PATCH 2/2] Add the option to extract luks passphrase used for
  binding
 
 Usage:
@@ -9,13 +9,13 @@ Usage:
 clevis luks pass -d /dev/sda1 -s 1
 <passphrase here>
 ---
- src/luks/clevis-luks-pass        | 69 +++++++++++++++++++++++++++++
- src/luks/clevis-luks-pass.1.adoc | 43 ++++++++++++++++++
+ src/luks/clevis-luks-pass        | 64 ++++++++++++++++++++++++++++++++
+ src/luks/clevis-luks-pass.1.adoc | 43 +++++++++++++++++++++
  src/luks/meson.build             |  3 ++
- src/luks/tests/meson.build       | 11 +++++
- src/luks/tests/pass-tang-luks1   | 75 ++++++++++++++++++++++++++++++++
- src/luks/tests/pass-tang-luks2   | 75 ++++++++++++++++++++++++++++++++
- 6 files changed, 276 insertions(+)
+ src/luks/tests/meson.build       |  2 +
+ src/luks/tests/pass-tang-luks1   | 59 +++++++++++++++++++++++++++++
+ src/luks/tests/pass-tang-luks2   | 59 +++++++++++++++++++++++++++++
+ 6 files changed, 230 insertions(+)
  create mode 100755 src/luks/clevis-luks-pass
  create mode 100644 src/luks/clevis-luks-pass.1.adoc
  create mode 100755 src/luks/tests/pass-tang-luks1
@@ -23,12 +23,12 @@ clevis luks pass -d /dev/sda1 -s 1
 
 diff --git a/src/luks/clevis-luks-pass b/src/luks/clevis-luks-pass
 new file mode 100755
-index 0000000..1ce8c4c
+index 0000000..1f59b39
 --- /dev/null
 +++ b/src/luks/clevis-luks-pass
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,64 @@
 +#!/bin/bash -e
-+# vim: set tabstop=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
++# vim: set ts=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
 +#
 +# Copyright (c) 2019 Red Hat, Inc.
 +# Author: Sergio Correia <scorreia@redhat.com> - LUKS2 support.
@@ -51,16 +51,16 @@ index 0000000..1ce8c4c
 +
 +SUMMARY="Returns the LUKS passphrase used for binding a particular slot."
 +
-+function usage() {
-+    echo >&2
-+    echo "Usage: clevis luks pass -d DEV -s SLT" >&2
-+    echo >&2
-+    echo "$SUMMARY": >&2
-+    echo >&2
-+    echo "  -d DEV  The LUKS device to extract the LUKS passphrase used for binding" >&2
-+    echo >&2
-+    echo "  -s SLOT The slot number to extract the LUKS passphrase" >&2
-+    echo >&2
++usage() {
++    exec >&2
++    echo "Usage: clevis luks pass -d DEV -s SLT"
++    echo
++    echo "$SUMMARY"
++    echo
++    echo "  -d DEV  The LUKS device to extract the LUKS passphrase used for binding"
++    echo
++    echo "  -s SLOT The slot number to extract the LUKS passphrase"
++    echo
 +    exit 1
 +}
 +
@@ -87,13 +87,8 @@ index 0000000..1ce8c4c
 +    usage
 +fi
 +
-+if ! jwe=$(clevis_luks_read_slot "${DEV}" "${SLT}" 2>/dev/null); then
-+    echo "It was not possible to read slot ${SLT} from ${DEV}!" >&2
-+    exit 1
-+fi
-+
-+if ! clevis decrypt < <(echo -n "${jwe}"); then
-+    echo "It was not possible to decrypt the passphrase associated to slot ${SLT} in {DEV}!" >&2
++if ! clevis_luks_unlock_device_by_slot "${DEV}" "${SLT}"; then
++    echo "It was not possible to decrypt the passphrase associated to slot ${SLT} in ${DEV}!" >&2
 +    exit 1
 +fi
 diff --git a/src/luks/clevis-luks-pass.1.adoc b/src/luks/clevis-luks-pass.1.adoc
@@ -146,13 +141,13 @@ index 0000000..fa9526a
 +
 +link:clevis-luks-unlock.1.adoc[*clevis-luks-unlock*(1)],
 diff --git a/src/luks/meson.build b/src/luks/meson.build
-index 0d24f8d..fda2ca8 100644
+index 12f5a0d..008736e 100644
 --- a/src/luks/meson.build
 +++ b/src/luks/meson.build
-@@ -41,6 +41,9 @@ if libcryptsetup.found() and luksmeta.found() and pwmake.found()
+@@ -50,6 +50,9 @@ if libcryptsetup.found() and luksmeta.found() and pwmake.found()
  
-   bins += join_paths(meson.current_source_dir(), 'clevis-luks-unlock')
-   mans += join_paths(meson.current_source_dir(), 'clevis-luks-unlock.1')
+   bins += join_paths(meson.current_source_dir(), 'clevis-luks-edit')
+   mans += join_paths(meson.current_source_dir(), 'clevis-luks-edit.1')
 +
 +  bins += join_paths(meson.current_source_dir(), 'clevis-luks-pass')
 +  mans += join_paths(meson.current_source_dir(), 'clevis-luks-pass.1')
@@ -160,51 +155,31 @@ index 0d24f8d..fda2ca8 100644
    warning('Will not install LUKS support due to missing dependencies!')
  endif
 diff --git a/src/luks/tests/meson.build b/src/luks/tests/meson.build
-index 9a16b42..4757c4b 100644
+index c22a069..f4584aa 100644
 --- a/src/luks/tests/meson.build
 +++ b/src/luks/tests/meson.build
-@@ -1,3 +1,9 @@
-+actv = find_program(
-+  'systemd-socket-activate',
-+  'systemd-activate',
-+  required: false
-+)
-+
- # We use jq for comparing the pin config in the clevis luks list tests.
- jq = find_program('jq', required: false)
- 
-@@ -45,8 +51,11 @@ env.prepend('PATH',
-   join_paths(meson.build_root(), 'src', 'pins', 'sss'),
-   join_paths(meson.build_root(), 'src', 'pins', 'tang'),
-   join_paths(meson.build_root(), 'src', 'pins', 'tpm2'),
-+  libexecdir,
-+  '/usr/libexec',
-   separator: ':'
- )
-+env.set('SD_ACTIVATE', actv.path())
- 
- has_tang = false
- if actv.found() and kgen.found() and tang.found()
-@@ -77,6 +86,7 @@ endif
- if has_tang
-   test('unlock-tang-luks1', find_program('unlock-tang-luks1'), env: env, timeout: 90)
+@@ -84,6 +84,7 @@ if has_tang
+   test('report-tang-luks1', find_program('report-tang-luks1'), env: env, timeout: 90)
+   test('report-sss-luks1', find_program('report-sss-luks1'), env: env, timeout: 90)
+   test('edit-tang-luks1', find_program('edit-tang-luks1'), env: env, timeout: 150)
++  test('pass-tang-luks1', find_program('pass-tang-luks1'), env: env, timeout: 60)
  endif
-+test('pass-tang-luks1', find_program('pass-tang-luks1'), env: env)
  
- # LUKS2 tests go here, and they get included if we get support for it, based
- # on the cryptsetup version.
-@@ -96,4 +106,5 @@ if luksmeta_data.get('OLD_CRYPTSETUP') == '0'
-   if has_tang
-     test('unlock-tang-luks2', find_program('unlock-tang-luks2'), env: env, timeout: 120)
+ test('backup-restore-luks1', find_program('backup-restore-luks1'), env: env, timeout: 60)
+@@ -111,6 +112,7 @@ if luksmeta_data.get('OLD_CRYPTSETUP') == '0'
+     test('report-tang-luks2', find_program('report-tang-luks2'), env: env, timeout: 120)
+     test('report-sss-luks2', find_program('report-sss-luks2'), env: env, timeout: 120)
+     test('edit-tang-luks2', find_program('edit-tang-luks2'), env: env, timeout: 210)
++    test('pass-tang-luks2', find_program('pass-tang-luks2'), env: env, timeout: 60)
    endif
-+  test('pass-tang-luks2', find_program('pass-tang-luks2'), env: env, timeout: 60)
- endif
+ 
+ test('backup-restore-luks2', find_program('backup-restore-luks2'), env: env, timeout: 120)
 diff --git a/src/luks/tests/pass-tang-luks1 b/src/luks/tests/pass-tang-luks1
 new file mode 100755
-index 0000000..05cdb3e
+index 0000000..0d91e6c
 --- /dev/null
 +++ b/src/luks/tests/pass-tang-luks1
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,59 @@
 +#!/bin/bash -x
 +# vim: set tabstop=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
 +#
@@ -227,36 +202,25 @@ index 0000000..05cdb3e
 +
 +TEST="${0}"
 +. tests-common-functions
++. clevis-luks-common-functions
 +
 +function on_exit() {
-+    if [ "$PID" ]; then kill $PID; wait $PID || true; fi
-+    [ -d "$TMP" ] && rm -rf $TMP
++    [ ! -d "${TMP}" ] && return 0
++    tang_stop "${TMP}"
++    rm -rf "${TMP}"
 +}
 +
 +trap 'on_exit' EXIT
-+trap 'exit' ERR
 +
-+export TMP=$(mktemp -d)
-+mkdir -p "${TMP}/db"
++TMP=$(mktemp -d)
 +
-+# Generate the server keys
-+KEYS="$TMP/db"
-+tangd-keygen $TMP/db sig exc
-+if which tangd-update; then
-+    mkdir -p "${TMP}/cache"
-+    tangd-update "${TMP}/db" "${TMP}/cache"
-+    KEYS="${TMP}/cache"
-+fi
-+
-+# Start the server.
-+port=$(shuf -i 1024-65536 -n 1)
-+"${SD_ACTIVATE}" --inetd -l 127.0.0.1:"${port}" -a tangd "${KEYS}" &
-+export PID=$!
-+sleep 0.25
++port=$(get_random_port)
++tang_run "${TMP}" "${port}" &
++tang_wait_until_ready "${port}"
 +
 +url="http://localhost:${port}"
 +adv="${TMP}/adv"
-+curl "${url}/adv" -o "${adv}"
++tang_get_adv "${port}" "${adv}"
 +
 +cfg=$(printf '{"url":"%s","adv":"%s"}' "$url" "$adv")
 +
@@ -268,24 +232,19 @@ index 0000000..05cdb3e
 +    error "${TEST}: Bind should have succeeded."
 +fi
 +
-+#Now let's test the passphrase.
++# Now let's test the passphrase.
 +SLT=1
 +PASS=$(clevis luks pass -d "${DEV}" -s "${SLT}")
 +echo $PASS >&2
-+if ! cryptsetup luksOpen --test-passphrase ""${DEV} \
-+        --key-file <(clevis luks pass -d "${DEV}" -s "${SLT}"); then
++if ! clevis_luks_check_valid_key_or_keyfile "${DEV}" "${PASS}" "" "${SLT}"; then
 +    error "Passphrase obtained from clevis luks pass failed."
 +fi
-+
-+kill -9 "${PID}"
-+! wait "${PID}"
-+unset PID
 diff --git a/src/luks/tests/pass-tang-luks2 b/src/luks/tests/pass-tang-luks2
 new file mode 100755
-index 0000000..9123aa0
+index 0000000..2d50413
 --- /dev/null
 +++ b/src/luks/tests/pass-tang-luks2
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,59 @@
 +#!/bin/bash -x
 +# vim: set tabstop=8 shiftwidth=4 softtabstop=4 expandtab smarttab colorcolumn=80:
 +#
@@ -308,36 +267,25 @@ index 0000000..9123aa0
 +
 +TEST="${0}"
 +. tests-common-functions
++. clevis-luks-common-functions
 +
 +function on_exit() {
-+    if [ "$PID" ]; then kill $PID; wait $PID || true; fi
-+    [ -d "$TMP" ] && rm -rf $TMP
++    [ ! -d "${TMP}" ] && return 0
++    tang_stop "${TMP}"
++    rm -rf "${TMP}"
 +}
 +
 +trap 'on_exit' EXIT
-+trap 'exit' ERR
 +
-+export TMP=$(mktemp -d)
-+mkdir -p "${TMP}/db"
++TMP=$(mktemp -d)
 +
-+# Generate the server keys
-+KEYS="$TMP/db"
-+tangd-keygen $TMP/db sig exc
-+if which tangd-update; then
-+    mkdir -p "${TMP}/cache"
-+    tangd-update "${TMP}/db" "${TMP}/cache"
-+    KEYS="${TMP}/cache"
-+fi
-+
-+# Start the server.
-+port=$(shuf -i 1024-65536 -n 1)
-+"${SD_ACTIVATE}" --inetd -l 127.0.0.1:"${port}" -a tangd "${KEYS}" &
-+export PID=$!
-+sleep 0.25
++port=$(get_random_port)
++tang_run "${TMP}" "${port}" &
++tang_wait_until_ready "${port}"
 +
 +url="http://localhost:${port}"
 +adv="${TMP}/adv"
-+curl "${url}/adv" -o "${adv}"
++tang_get_adv "${port}" "${adv}"
 +
 +cfg=$(printf '{"url":"%s","adv":"%s"}' "$url" "$adv")
 +
@@ -349,18 +297,13 @@ index 0000000..9123aa0
 +    error "${TEST}: Bind should have succeeded."
 +fi
 +
-+#Now let's test the passphrase.
++# Now let's test the passphrase.
 +SLT=1
 +PASS=$(clevis luks pass -d "${DEV}" -s "${SLT}")
 +echo $PASS >&2
-+if ! cryptsetup luksOpen --test-passphrase ""${DEV} \
-+        --key-file <(clevis luks pass -d "${DEV}" -s "${SLT}"); then
++if ! clevis_luks_check_valid_key_or_keyfile "${DEV}" "${PASS}" "" "${SLT}"; then
 +    error "Passphrase obtained from clevis luks pass failed."
 +fi
-+
-+kill -9 "${PID}"
-+! wait "${PID}"
-+unset PID
 -- 
-2.18.4
+2.29.2
 

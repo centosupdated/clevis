@@ -1,27 +1,19 @@
 %global _hardened_build 1
 
 Name:           clevis
-Version:        13
-Release:        3%{?dist}
+Version:        15
+Release:        1%{?dist}
 Summary:        Automated decryption framework
 
 License:        GPLv3+
 URL:            https://github.com/latchset/%{name}
 Source0:        https://github.com/latchset/%{name}/releases/download/v%{version}/%{name}-%{version}.tar.xz
 
-Patch0001: 0001-Adjust-pin-tang-test-to-account-for-newer-tang-witho.patch
-Patch0002: 0002-Fix-clevis-luks-unlock-and-add-related-tests.patch
-Patch0003: 0003-Improve-error-message-when-bind-is-given-an-invalid-.patch
-Patch0004: 0004-Add-rd.neednet-1-to-cmdline-only-if-there-are-device.patch
-Patch0005: 0005-Add-the-option-to-extract-luks-passphrase-used-for-b.patch
-Patch0006: 0006-Add-clevis-luks-regen-command.patch
-Patch0007: 0007-Add-clevis-luks-report.patch
-Patch0008: 0008-Use-one-clevis-luks-askpass-per-device.patch
-Patch0009: 0009-Introduce-y-assume-yes-argument-to-clevis-luks-bind.patch
-Patch0010: 0010-Add-clevis-luks-edit-command.patch
+Patch0001: 0001-Fixes-for-dealing-with-newer-tang-without-tangd-upda.patch
+Patch0002: 0002-Add-the-option-to-extract-luks-passphrase-used-for-b.patch
 
+BuildRequires:  git
 BuildRequires:  gcc
-BuildRequires:  git-core
 BuildRequires:  meson
 BuildRequires:  asciidoc
 BuildRequires:  ninja-build
@@ -130,19 +122,25 @@ desktop-file-validate \
 %meson_test
 
 %pre
-getent group %{name} >/dev/null || groupadd -r %{name}
+getent group %{name} >/dev/null || groupadd -r %{name} &>/dev/null
 getent passwd %{name} >/dev/null || \
     useradd -r -g %{name} -d %{_localstatedir}/cache/%{name} -s /sbin/nologin \
-    -c "Clevis Decryption Framework unprivileged user" %{name}
+    -c "Clevis Decryption Framework unprivileged user" %{name} &>/dev/null
+# Add clevis user to tss group.
+if getent group tss >/dev/null && ! groups %{name} | grep -q "\btss\b"; then
+    usermod -a -G tss %{name} &>/dev/null
+fi
 exit 0
 
-%pre systemd
-if [ $1 -ge 0 ]; then
-    # clevis-systemd < 11-8 shipped with clevis-luks-askpass.path unit.
-    # Make sure it's gone.
-    [ -e /usr/lib/systemd/system/clevis-luks-askpass.path ] && \
-        systemctl disable clevis-luks-askpass.path
-fi
+%posttrans
+# In case clevis-luks-askpass is enabled, make sure it's using the
+# correct target, which changed in v14.
+[ "$(find /etc/systemd/system/ -name "clevis-luks-askpass*")" ] || exit 0
+find /etc/systemd/system/ -name "clevis-luks-askpass*" \
+     | grep -q cryptsetup.target.wants && exit 0
+
+find /etc/systemd/system/ -name "clevis-luks-askpass*" -exec rm {} +
+systemctl enable clevis-luks-askpass.path >/dev/null 2>&1 || :
 exit 0
 
 %files
@@ -180,16 +178,12 @@ exit 0
 %{_bindir}/%{name}-luks-pass
 %{_bindir}/%{name}-luks-regen
 %{_bindir}/%{name}-luks-report
-%{_bindir}/%{name}-luks-report-compare
-%{_bindir}/%{name}-luks-report-decode
-%{_bindir}/%{name}-luks-report-sss
-%{_bindir}/%{name}-luks-report-tang
 %{_bindir}/%{name}-luks-edit
 
 %files systemd
 %{_libexecdir}/%{name}-luks-askpass
-%{_unitdir}/%{name}-luks-askpass@.path
-%{_unitdir}/%{name}-luks-askpass@.service
+%{_unitdir}/%{name}-luks-askpass.path
+%{_unitdir}/%{name}-luks-askpass.service
 
 %files dracut
 %{_prefix}/lib/dracut/modules.d/60%{name}
@@ -202,6 +196,12 @@ exit 0
 %attr(4755, root, root) %{_libexecdir}/%{name}-luks-udisks2
 
 %changelog
+* Mon Oct 26 2020 Sergio Correia <scorreia@redhat.com> - 15-1
+- Update to latest upstream release, v15
+  Resolves: rhbz#1887836
+  Resolves: rhbz#1853651
+  Resolves: rhbz#1874460
+
 * Wed May 20 2020 Sergio Correia <scorreia@redhat.com> - 13-3
 - Add clevis luks edit command
   Resolves: rhbz#1436735
