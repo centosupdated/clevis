@@ -14,7 +14,6 @@ Patch0002: 0002-Add-the-option-to-extract-luks-passphrase-used-for-b.patch
 
 BuildRequires:  git
 BuildRequires:  gcc
-BuildRequires:  git-core
 BuildRequires:  meson
 BuildRequires:  asciidoc
 BuildRequires:  ninja-build
