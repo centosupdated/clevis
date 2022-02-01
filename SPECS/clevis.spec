@@ -2,7 +2,7 @@
 
 Name:           clevis
 Version:        15
-Release:        1%{?dist}
+Release:        1%{?dist}.1
 Summary:        Automated decryption framework
 
 License:        GPLv3+
@@ -11,6 +11,7 @@ Source0:        https://github.com/latchset/%{name}/releases/download/v%{version
 
 Patch0001: 0001-Fixes-for-dealing-with-newer-tang-without-tangd-upda.patch
 Patch0002: 0002-Add-the-option-to-extract-luks-passphrase-used-for-b.patch
+Patch0003: 0003-systemd-account-for-unlocking-failures-in-clevis-luk.patch
 
 BuildRequires:  git
 BuildRequires:  gcc
@@ -196,6 +197,10 @@ exit 0
 %attr(4755, root, root) %{_libexecdir}/%{name}-luks-udisks2
 
 %changelog
+* Thu Nov 18 2021 Sergio Correia <scorreia@redhat.com> - 15-1.1
+- Account for unlocking failures in clevis-luks-askpass
+  Resolves: rhbz#2023256
+
 * Mon Oct 26 2020 Sergio Correia <scorreia@redhat.com> - 15-1
 - Update to latest upstream release, v15
   Resolves: rhbz#1887836
