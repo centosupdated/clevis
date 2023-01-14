@@ -2,7 +2,7 @@
 
 Name:           clevis
 Version:        15
-Release:        12%{?dist}
+Release:        13%{?dist}
 Summary:        Automated decryption framework
 
 License:        GPLv3+
@@ -21,6 +21,7 @@ Patch0009: 0009-feat-rename-the-test-pin-to-null-pin.patch
 Patch0010: 0010-avoid-clevis-invalid-msg.patch
 Patch0011: 0011-Improve-boot-performance-by-removing-key-check.patch
 Patch0012: 0012-ignore-empty-and-comment-lines-in-crypttab.patch
+Patch0013: 0013-luks-define-max-entropy-bits-for-pwmake.patch
 
 BuildRequires:  git
 BuildRequires:  gcc
@@ -201,6 +202,10 @@ systemctl preset %{name}-luks-askpass.path >/dev/null 2>&1 || :
 %attr(4755, root, root) %{_libexecdir}/%{name}-luks-udisks2
 
 %changelog
+* Wed Jan 11 2023 Sergio Arroutbi <sarroutb@redhat.com> - 15-13
+- luks: define max entropy bits for pwmake
+  Resolves: rhbz#2159736
+
 * Wed Jan 11 2023 Sergio Arroutbi <sarroutb@redhat.com> - 15-12
 - Ignore empty & comment lines in crypttab
   Resolves: rhbz#2159440
