@@ -1,6 +1,6 @@
 Name:           clevis
 Version:        18
-Release:        106%{?dist}
+Release:        110%{?dist}
 Summary:        Automated decryption framework
 
 License:        GPLv3+
@@ -16,6 +16,10 @@ Patch0006: 0006-feat-rename-the-test-pin-to-null-pin.patch
 Patch0007: 0007-avoid-clevis-invalid-msg.patch
 Patch0008: 0008-Improve-boot-performance-by-removing-key-check.patch
 Patch0009: 0009-luks-enable-debugging-in-clevis-scripts-when-rd.debu.patch
+Patch0010: 0010-existing-luks2-token-id.patch
+Patch0011: 0011-ignore-empty-and-comment-lines-in-crypttab.patch
+Patch0012: 0012-luks-define-max-entropy-bits-for-pwmake.patch
+Patch0013: 0013-luks-edit-remove-unnecessary-redirection.patch
 
 BuildRequires:  git-core
 BuildRequires:  gcc
@@ -196,6 +200,22 @@ systemctl preset %{name}-luks-askpass.path >/dev/null 2>&1 || :
 %attr(4755, root, root) %{_libexecdir}/%{name}-luks-udisks2
 
 %changelog
+* Wed Jan 25 2023 Sergio Arroutbi <sarroutb@redhat.com> - 15-110
+- luks-edit: remove unnecessary 2>/dev/null
+  Resolves: rhbz#2159738
+
+* Fri Jan 13 2023 Sergio Arroutbi <sarroutb@redhat.com> - 15-109
+- luks: define max entropy bits for pwmake
+  Resolves: rhbz#2159735
+
+* Thu Jan 12 2023 Sergio Arroutbi <sarroutb@redhat.com> - 15-108
+- Ignore empty & comment lines in crypttab
+  Resolves: rhbz#2159728
+
+* Tue Dec 13 2022 Sergio Arroutbi <sarroutb@redhat.com> - 18-107
+- Add existing token id parameter
+  Resolves: rhbz#2126533
+
 * Tue Aug 02 2022 Sergio Correia <scorreia@redhat.com> - 18-106
 - Enable debugging in clevis scripts when rd.debug is set
   Resolves: rhbz#2022420
